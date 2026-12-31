@@ -1,10 +1,12 @@
 # NoEcho
 
-Сервис одноразовых текстовых сообщений с шифрованием в браузере. [Протокол v1](docs/protocol.md) описывает форматы данных и маршруты API.
+NoEcho lets you share a text message that the recipient can open once. The browser encrypts the message before sending it to the server. See [Protocol v1](docs/protocol.md) for data formats and API routes.
 
-## Локальный запуск
+## Local setup
 
-Из корня проекта с NVM и Node.js 26 установите инструменты разработки, соберите клиент и выполните проверки. В рабочем процессе сервер использует только встроенные модули Node.js. Для браузерных тестов нужны OpenSSL и Chromium из Playwright.
+Use Node.js 26 through NVM. The server uses only built-in Node.js modules at runtime. Browser tests require OpenSSL and Playwright's Chromium.
+
+From the project root, install the development tools, build the client and run the checks.
 
 ```sh
 nvm use 26
@@ -16,7 +18,7 @@ npm run browser
 npm audit --include=dev
 ```
 
-Создайте закрытый каталог данных и подготовьте сертификат для имени локального сервера. Для изолированного теста на localhost подойдёт самоподписанный сертификат. Не заменяйте существующие ключи.
+For a new installation, create a private data directory and prepare a certificate for the server's hostname. The following example generates a self-signed certificate for isolated testing on localhost. Preserve any existing keys.
 
 ```sh
 umask 077
@@ -28,82 +30,113 @@ npm start -- init
 npm start
 ```
 
-Команда `init` предназначена только для первого запуска новой установки. По умолчанию сервер слушает `https://127.0.0.1:3001`. Для доступа по сети задайте `HOST` (один локальный адрес или несколько через запятую), `PORT`, `TLS_KEY` и `TLS_CERT`. По умолчанию ключ и сертификат читаются из `data/key.pem` и `data/cert.pem`. Для реальных секретов необходим проверенный доверенный HTTPS. В режиме разработки браузер может предупредить о самоподписанном сертификате.
+Run `init` only once, when setting up a new installation. The server listens on `https://127.0.0.1:3001` by default. For LAN access, set `HOST` to a local address or a comma-separated list of addresses and configure `PORT`, `TLS_KEY` and `TLS_CERT`. The default key and certificate paths are `data/key.pem` and `data/cert.pem`.
 
-## Эксплуатация и восстановление
+Browsers may warn about a self-signed development certificate. Before sharing real secrets, verify that the browser trusts the server's HTTPS certificate.
 
-- Используйте один экземпляр сервера. Остановка через SIGTERM или SIGINT завершает обработку запросов и закрывает SQLite. Перезапуск выполняется командой `npm start`.
-- Основная база `DB` по умолчанию находится в `data/main.sqlite`. Синхронная копия реестра `REPLICA` хранится в `data/history.sqlite`. В ней только хеши, состояния и счётчики. Обе базы участвуют в одной транзакции SQLite с журналами DELETE. Не переключайте их в WAL.
-- Два файла на одном диске не защищают от потери диска или одновременного отката. Для независимого хранения предусмотрите отдельный надёжный носитель для реестра. Не включайте основную базу, её журналы и ключ TLS в архивы реестра.
-- При отсутствии файла или расхождении реестров запуск прекращается. Остановите запись, сохраните исходные файлы и установите, какая версия реестра полна. Если нельзя доказать непрерывность истории, не возобновляйте выдачу ссылок под прежним адресом.
-- При утрате основной базы содержимое восстановить нельзя. Для восстановления только из подтверждённой актуальной копии дождитесь истечения всех сроков (до 30 дней с последней возможной выдачи ссылки). Работайте с отдельной копией актуального реестра. Укажите её в `REPLICA`, задайте новый отсутствующий файл в `DB` и выполните `npm start -- restore`. Команда помечает оставшиеся активные записи как истёкшие в обоих файлах. Проверьте результат и запускайте сервер с теми же путями. Повторный `init` обнулит историю при использовании двух новых путей и для восстановления не подходит.
-- Ограничения на процесс — 120 запросов API в минуту с адреса, до 4096 адресов в окне. Счётчики временно находятся в памяти. Лимиты файлов SQLite составляют 131072 и 65536 страниц соответственно. Предусмотрите запас места для журналов и следите за заполнением. При исчерпании ёмкости расширяйте её без удаления записей истории.
-- Перед выпуском повторите все проверки. Браузерный сценарий запускает собранный клиент в Chromium на временном HTTPS-сервере. Проверку мобильного Safari, реальных каналов пересылки ссылок и доверия к сертификату на целевых устройствах выполняйте отдельно.
+## Operations and recovery
 
-## Контракты безопасности
+### Running the service
 
-### Ссылка и её стойкость
+Run a single server instance. Send SIGTERM or SIGINT to finish pending requests and close SQLite. Restart with `npm start`.
 
-Формат ссылки — `https://noecho.example/#<secret>`. Полная ссылка даёт право забрать и расшифровать сообщение. Передавайте её только получателю. Сервис не проверяет личность получателя и не требует дополнительного пароля.
+Each process allows 120 API requests per address per minute and tracks up to 4,096 addresses per window in memory. SQLite limits the primary database to 131,072 pages and the replica to 65,536 pages. Monitor disk usage and leave space for journals. Increase capacity as needed while preserving the full link history.
 
-- Браузер равномерно и независимо выбирает символы через `crypto.getRandomValues()`. Алфавит из 64 символов с учётом регистра — `0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ+-`.
-- Начальная длина — 24 символа. Каждый символ даёт 6 бит энтропии, всего 144 бита и `64^24 = 2^144` возможных секретов. HKDF и длина ключа AES не увеличивают энтропию исходной ссылки.
-- Секрет целиком находится во [фрагменте URL](https://developer.mozilla.org/en-US/docs/Web/URI/Reference/Fragment). Браузер не передаёт фрагмент при загрузке страницы. Клиент читает его без `#`, проверяет алфавит и длину и убирает фрагмент через `history.replaceState()`. Секрет остаётся только в памяти вкладки. Символ `+` читается буквально. [Разбор через URLSearchParams](https://developer.mozilla.org/en-US/docs/Web/API/URLSearchParams#preserving_plus_signs) может заменить его пробелом.
-- Ссылка не должна попадать в запросы API, логи, аналитику или постоянное хранилище приложения. Удаление фрагмента из адресной строки не удаляет копии ссылки в других приложениях.
+### Registry storage
 
-### Шифрование и разделение ключей
+The primary database (`DB`) defaults to `data/main.sqlite`. The synchronous registry replica (`REPLICA`) defaults to `data/history.sqlite` and contains only hashes, states and counters. SQLite updates both databases in a single transaction using DELETE journal mode. Do not switch either database to WAL.
 
-Клиент использует Web Crypto API и [HKDF-SHA-256](https://www.rfc-editor.org/rfc/rfc5869.html). Из одного секрета он получает два значения с разными параметрами `info`.
+Two files on one disk cannot protect against disk loss or a simultaneous rollback. Use a separate, reliable storage device for the replica to protect it independently. Exclude the primary database, its journals and the TLS key from registry backups.
 
-| Назначение | Контекст HKDF |
+### Recovering the registry
+
+Startup stops if either file is missing or the registries disagree. Stop writes, preserve the original files and identify the complete registry. If you cannot establish an unbroken history, keep link creation disabled at the original address.
+
+Losing the primary database means losing the message contents. Recovery requires a verified, current replica.
+
+1. Wait until all outstanding messages have expired, up to 30 days after the last possible link creation.
+2. Make a separate working copy of the current replica. Set `REPLICA` to that copy and `DB` to a new file path that does not yet exist.
+3. Run `npm start -- restore`. This marks all remaining active entries as expired in both files.
+4. Verify the result and start the server with the same paths.
+
+Never use `init` for recovery. Running it with two new paths starts an empty history.
+
+### Release checks
+
+Repeat the setup checks before each release. The browser test runs the built client in Chromium against a temporary HTTPS server. Separately verify mobile Safari, link delivery through real messaging apps and certificate trust on the target devices.
+
+## Security contracts
+
+### Link format and entropy
+
+Links take the form `https://noecho.example/#<secret>`. Anyone with the full link can retrieve and decrypt the message while it is available. Share it only with the intended recipient. NoEcho does not verify the recipient's identity or require a second password.
+
+- The browser uses `crypto.getRandomValues()` to select each character independently and uniformly from the case-sensitive alphabet `0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ+-`.
+- Links start with 24 random characters. Each contributes 6 bits of entropy, giving 144 bits and `64^24 = 2^144` possible secrets. Neither HKDF nor the AES key length increases the original secret's entropy.
+- The entire secret resides in the [URL fragment](https://developer.mozilla.org/en-US/docs/Web/URI/Reference/Fragment). The browser omits the fragment from the page request. The client reads it without the leading `#`, validates the alphabet and length, then removes it from the address bar using `history.replaceState()`. The client keeps the secret only in the tab's memory. Treat `+` literally because [URLSearchParams](https://developer.mozilla.org/en-US/docs/Web/API/URLSearchParams#preserving_plus_signs) can convert it to a space.
+- Keep the full link out of API requests, logs, analytics and persistent application storage. Removing the fragment from the address bar leaves copies in other apps untouched.
+
+### Encryption and key separation
+
+The client uses the Web Crypto API and [HKDF-SHA-256](https://www.rfc-editor.org/rfc/rfc5869.html) to derive two values from the same secret with distinct `info` parameters.
+
+| Purpose | HKDF context |
 | --- | --- |
-| Идентификатор для API | `noecho:v1:identifier` |
-| 256-битный ключ шифрования | `noecho:v1:encryption` |
+| API identifier | `noecho:v1:identifier` |
+| 256-bit encryption key | `noecho:v1:encryption` |
 
-Текст шифруется в браузере с помощью AES-256-GCM. На каждое шифрование генерируется свежий случайный [96-битный IV](https://developer.mozilla.org/en-US/docs/Web/API/AesGcmParams). Повтор IV с тем же ключом запрещён. Тег аутентификации — 128 бит. Клиент показывает текст только после успешной проверки тега.
+The browser encrypts the text with AES-256-GCM and generates a fresh random [96-bit IV](https://developer.mozilla.org/en-US/docs/Web/API/AesGcmParams) for each encryption. Never reuse an IV with the same key. The client verifies the 128-bit authentication tag before displaying any plaintext.
 
-Сервер получает идентификатор, шифротекст с тегом, IV и служебные параметры. В базе идентификатор представлен его SHA-256-хешем. Открытый текст, секрет ссылки и ключ расшифровки серверу не передаются. Чтение базы само по себе не раскрывает открытый текст. Защита предполагает доверенный браузер и неизменённый клиентский код. Подмена JavaScript на сервере может раскрыть секрет. Обфускация такой защиты не даёт.
+The server receives the identifier, ciphertext with its tag, IV and protocol metadata. It stores a SHA-256 hash of the identifier. The plaintext, link secret and decryption key stay in the browser. Database access alone does not reveal the plaintext. This protection assumes a trusted browser running unmodified client code. An attacker who replaces the JavaScript served to the browser can capture the secret. Obfuscation cannot prevent that.
 
-### Бессрочная уникальность и рост длины
+### Permanent uniqueness and link length
 
-1. Сервер хранит текущую длину `L` и число успешно выданных ссылок каждой длины `N(L)`. Стартовое значение `L = 24`. Для новой ссылки браузер получает текущую длину у сервера.
-2. Единый постоянный реестр SQLite с уникальным ключом `SHA-256(identifier)` охватывает все когда-либо выданные ссылки, включая просмотренные и истёкшие. Запись резервируется в одной транзакции с сохранением сообщения и обновлением счётчиков. Ссылка выдаётся только после фиксации транзакции.
-3. При совпадении хеша сервер возвращает `409 Conflict` без перезаписи данных. Клиент генерирует новый секрет и IV и заново шифрует текст. Всего допускается три попытки создания. После исчерпания попыток клиент сообщает об ошибке. Поиска свободной комбинации перебором нет.
-4. Как только `100 × N(L) >= 64^L`, сервер в той же транзакции увеличивает длину на один символ. Следующая выдача использует 25 символов, затем по тому же правилу 26 и далее. Считаются только успешные выдачи соответствующей длины. Просмотр и истечение срока счётчик не уменьшают. Арифметика целочисленная, без округления с плавающей точкой.
-5. Длина никогда не уменьшается. Устаревший запрос на создание должен получить актуальную длину для повторной генерации. Старые ссылки сохраняют исходный формат и действуют до выдачи или истечения срока. Смена формата или алгоритма не должна допускать повторного использования секрета.
+1. The server tracks the current length `L` and the number of links successfully issued at each length `N(L)`. Initially, `L = 24`. The browser fetches the current length before generating a link.
+2. A permanent SQLite registry keyed by `SHA-256(identifier)` covers every link ever issued, including consumed and expired links. A single transaction reserves the hash, stores the message and updates the counters. The client shares the link only after the transaction commits.
+3. On a hash collision, the server returns `409 Conflict` and preserves the existing record. The client generates a fresh secret and IV and encrypts the text again. After three total creation attempts, the client reports an error. It never searches exhaustively for an unused combination.
+4. Once `100 × N(L) >= 64^L`, the server increases the length by one character in the same transaction. The next link uses 25 characters, then 26 at the next threshold, and so on. Only successful creations at that length count. Consumption and expiration never decrement the counters. Use exact integer arithmetic throughout.
+5. The length never decreases. A client with a stale length must fetch the current value before retrying. Existing links retain their original format and remain valid until consumption or expiration. Format and algorithm changes must preserve the prohibition on secret reuse.
 
-Гарантия уникальности требует непрерывности реестра. Резервировать нужно постоянные отметки, счётчики и текущую длину. Содержимое сообщений в резервные копии не включается. При утрате или откате реестра выдачу новых ссылок нужно остановить до восстановления полной истории. Восстановление устаревшей копии само по себе не обеспечивает эту гарантию.
+Permanent uniqueness requires an unbroken registry history. Back up permanent records, counters and the current length. Exclude message contents. If the registry is lost or rolled back, suspend link creation until the full history is restored. A stale backup alone cannot provide this guarantee.
 
-### Однократная выдача
+### One-time delivery
 
-- Загрузка страницы, предпросмотр ссылки и проверка статуса не расходуют сообщение. Только явное нажатие «Прочитать сообщение» запускает `POST /api/messages/consume`.
-- В одной транзакции SQLite сервер проверяет срок и состояние, извлекает шифротекст, удаляет содержимое и отмечает ссылку просмотренной. Ответ с данными отправляется после фиксации. При одновременных запросах получить данные может только один из них.
-- После удаления содержимого в реестре бессрочно остаются хеш и причина удаления. Дата просмотра и данные участников не сохраняются.
-- «Просмотрено» означает, что сервер зафиксировал выдачу. Обрыв соединения после фиксации может привести к потере сообщения. Сервис не может гарантировать прочтение человеком, запретить копирование или гарантировать физическое стирание всех следов с носителя.
+- Loading a page, previewing a link or checking its status leaves the message available. The client calls `POST /api/messages/consume` only when the recipient selects **Read message**.
+- In one SQLite transaction, the server checks the deadline and state, retrieves the ciphertext, deletes the contents and marks the link as consumed. It sends the data only after the transaction commits. At most one concurrent request can receive the message.
+- After deletion, the registry retains the hash and reason for deletion indefinitely. It stores neither the viewing time nor participant details.
+- A consumed status means the server committed the delivery. If the connection drops after that point, the message may be lost. NoEcho cannot guarantee that a person read the message, prevent copying or guarantee physical erasure of every trace from storage.
 
-### Статусы ссылки
+### Link states
 
-При открытии ссылки и при попытке выдачи сервер применяет одинаковые правила. Интерфейс переводит код состояния на выбранный язык.
+The server applies the same rules to status checks and delivery attempts. The interface displays each state in the selected language.
 
-| Состояние | Что видит получатель |
+| State | What the recipient sees in English |
 | --- | --- |
-| `available` | Предупреждение и кнопку «Прочитать сообщение» |
-| `consumed` | «Сообщение уже просмотрено» |
-| `expired` | «Срок хранения истёк. Сообщение удалено без просмотра» |
-| `not_found` | «Ссылка недействительна» |
+| `available` | A one-time viewing warning and the **Read message** button |
+| `consumed` | Message already viewed |
+| `expired` | Message expired. Deleted before anyone opened it. |
+| `not_found` | Invalid link |
 
-Только `available` допускает переход в `consumed` или `expired`. Оба конечных состояния неизменны. После выдачи исходный срок уже не влияет на статус. Если срок непрочитанного сообщения истёк, первое обращение или фоновая очистка в одной транзакции удаляет содержимое и фиксирует `expired`. При равенстве серверного времени и срока выдача уже запрещена. Отсутствие хеша в реестре означает `not_found`. Ошибки сети и хранилища показываются отдельно.
+Only an `available` message can transition to `consumed` or `expired`. Both states are final. A consumed message keeps its status after its original deadline.
 
-### Защита от XSS и копирование
+Delivery stops as soon as the server clock reaches the deadline. For an unread message, the next request or background cleanup deletes the contents and records `expired` in one transaction. A missing registry hash yields `not_found`. The interface reports network and storage errors separately from link states.
 
-Содержимое сообщения всегда считается недоверенным текстом, в том числе после успешной расшифровки. Получатель должен видеть исходный HTML, JavaScript и HTML-сущности буквально, с пробелами и переносами строк.
+### XSS prevention and copying
 
-- При создании использовать обычное поле `textarea` и его `value`. Вставка из буфера принимает только текст. Проверять размер UTF-8. Не удалять теги, не декодировать сущности и не экранировать строку перед шифрованием. Сервер проверяет формат и размеры зашифрованных данных и не имеет доступа к исходному тексту.
-- При любом отображении у отправителя и получателя использовать [безопасный текстовый вывод по рекомендациям OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html#safe-sinks). Присваивать строку свойству `textContent` обычного элемента `pre` или `value` поля `textarea`. Запретить разбор сообщения как HTML, вставку через `innerHTML`, подстановку в шаблоны разметки, атрибуты, URL, стили и исполняемый код. Содержимое не должно создавать элементы, запускать обработчики или инициировать загрузку ресурсов.
-- Кнопка «Скопировать сообщение» доступна только при показе текста. По явному нажатию передавать исходную расшифрованную строку в [navigator.clipboard.writeText](https://developer.mozilla.org/en-US/docs/Web/API/Clipboard/writeText). Копировать только обычный текст без HTML-версии. Скрытие сообщения на странице не очищает системный буфер обмена.
+Treat message contents as untrusted text even after successful decryption. Preserve literal HTML, JavaScript, HTML entities, spaces and line breaks.
 
-### Защита клиента и API
+- Read the sender's input from the `value` of a plain `textarea`. Accept pasted content as plain text and check its UTF-8 byte length. Preserve tags and entities without decoding or escaping the string before encryption. The server validates the format and size of the encrypted data without access to the original text.
+- Follow [OWASP's guidance on safe text output](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html#safe-sinks) on both screens. Assign the string to the `textContent` of a `pre` element or the `value` of a `textarea`. Never parse messages as HTML, use `innerHTML` or interpolate message content into markup templates, attributes, URLs, styles or executable code. Message content must never create elements, trigger event handlers or initiate resource requests.
+- **Copy message** is available only while the text is visible. On explicit user action, pass the original decrypted string to [navigator.clipboard.writeText](https://developer.mozilla.org/en-US/docs/Web/API/Clipboard/writeText) as plain text without an HTML representation. The message stays readable and copyable for as long as the page remains open. Reloading or leaving the page clears the displayed text and leaves the system clipboard unchanged. The server cannot deliver the message again.
 
-Обязательны HTTPS, строгая Content Security Policy, `Cache-Control: no-store` и `Referrer-Policy: no-referrer`. Нет сторонних скриптов, CDN, внешних шрифтов и аналитики. Сообщения выводятся как текст без интерпретации HTML и автоматического создания ссылок.
+### Client and API protections
 
-Идентификаторы передаются в теле запросов. Тела запросов и ответов, IP-адреса и User-Agent не записываются в журналы сервиса. Ограничиваются частота запросов, объём хранилища и размер входных данных. Максимум исходного текста — 128 КиБ (131 072 байта UTF-8). Сервер отдельно ограничивает размер зашифрованных данных с учётом тега и формата передачи.
+Require HTTPS, a strict Content Security Policy, `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. The client uses no third-party scripts, CDNs, external fonts or analytics. It displays messages as plain text without interpreting HTML or automatically creating links.
+
+Send identifiers in request bodies. Keep request and response bodies, IP addresses and User-Agent values out of service logs. Limit request rates, storage capacity and input size. The plaintext limit is 128 KiB (131,072 UTF-8 bytes). The server separately limits the encrypted data size to account for the authentication tag and transport encoding.
+
+## Third-party assets
+
+The seven country flags come from [flag-icons](https://github.com/lipis/flag-icons/tree/800b69b1fdc022f14592d15ee4335d1db3b0f723/flags/4x3) by Panayiotis Lipiridis, distributed under the [MIT license](web/flags/LICENSE). The build embeds the SVGs and license in the page so language selection requires no external requests.
+
+The theme picker uses [Sun Moon, Sun and Moon from Lucide](https://github.com/lucide-icons/lucide/tree/3a60c05e8923a2a8467d197a3d1d8ab0adc75ae1/icons). The [Lucide and Feather license notices](web/icons/LICENSE) are included with the embedded icons.

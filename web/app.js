@@ -1,6 +1,6 @@
 import { create, request } from './client.js';
 import { decrypt, derive } from './crypto.js';
-import { codes, names, preferred, translate } from './i18n.js';
+import { preferred, translate } from './i18n.js';
 
 const $ = selector => document.querySelector(selector);
 
@@ -10,26 +10,96 @@ const save = (name, value) => {
   document.cookie = name + '=' + value + '; Max-Age=31536000; Path=/; Secure; SameSite=Strict';
 };
 
-const theme = $('[data-theme]');
+function setupPicker(trigger, name, apply) {
+  const picker = trigger.closest('.picker');
+  const options = document.getElementById(trigger.getAttribute('aria-controls'));
+  const choices = [...options.querySelectorAll('[data-choice]')];
+  const saved = read(name);
+  let preference = choices.some(choice => choice.dataset.choice === saved) ? saved : 'auto';
+
+  function update() {
+    for (const choice of choices) {
+      choice.setAttribute('aria-pressed', String(choice.dataset.choice === preference));
+    }
+    const current = apply(preference);
+    const selected = choices.find(choice => choice.dataset.choice === current);
+
+    trigger.querySelector('use').setAttribute('href', '#' + selected.querySelector('svg').id);
+  }
+
+  function toggle(open) {
+    options.hidden = !open;
+    trigger.setAttribute('aria-expanded', String(open));
+
+    if (open) {
+      options.querySelector('[aria-pressed=true]').focus();
+    }
+  }
+
+  trigger.onclick = () => toggle(options.hidden);
+
+  for (const choice of choices) {
+    choice.onclick = () => {
+      preference = choice.dataset.choice;
+      save(name, preference);
+      update();
+      toggle(false);
+      trigger.focus();
+    };
+  }
+
+  picker.addEventListener('keydown', event => {
+    const index = choices.indexOf(event.target);
+    const count = choices.length;
+    const keys = {
+      ArrowDown: (index + 1) % count,
+      ArrowUp: (index + count - 1) % count,
+      Home: 0,
+      End: count - 1,
+    };
+
+    if (event.key === 'Escape' && !options.hidden) {
+      toggle(false);
+      trigger.focus();
+    } else if (Object.hasOwn(keys, event.key)) {
+      event.preventDefault();
+
+      if (options.hidden) {
+        toggle(true);
+      } else {
+        choices[keys[event.key]].focus();
+      }
+    }
+  });
+
+  function closeOutside(event) {
+    if (!options.hidden && !picker.contains(event.target)) {
+      toggle(false);
+    }
+  }
+
+  document.addEventListener('pointerdown', closeOutside);
+
+  document.addEventListener('focusin', closeOutside);
+
+  update();
+
+  return update;
+}
 
 const scheme = matchMedia('(prefers-color-scheme: dark)');
 
-function applyTheme() {
-  const mode = theme.value === 'auto' ? (scheme.matches ? 'dark' : 'light') : theme.value;
+const updateTheme = setupPicker($('[data-theme]'), 'theme', preference => {
+  const mode = preference === 'auto' ? (scheme.matches ? 'dark' : 'light') : preference;
 
   document.documentElement.dataset.mode = mode;
-}
+  $('[data-mode-name]').dataset.t = preference;
+  $('[data-mode-name]').textContent = translate(document.documentElement.lang, preference);
 
-theme.value = ['light', 'dark'].includes(read('theme')) ? read('theme') : 'auto';
+  return preference;
+});
 
-theme.onchange = () => {
-  save('theme', theme.value);
-  applyTheme();
-};
-
-scheme.addEventListener('change', applyTheme);
-
-applyTheme();
+scheme.addEventListener('change', updateTheme);
 
 $('.notice').hidden = read('cookie_notice') === '1';
 
@@ -38,24 +108,16 @@ $('.dismiss').onclick = () => {
   $('.notice').hidden = true;
 };
 
-const language = $('[data-language]');
-
 const ttl = $('[data-ttl]');
 
 const text = $('[data-text]');
 
 const times = [300, 1800, 3600, 86400, 259200, 604800, 1209600, 2592000];
 
-for (const code of codes) {
-  language.add(new Option(names[code], code));
-}
-
-language.value = codes.includes(read('language')) ? read('language') : 'auto';
-
 const t = key => translate(document.documentElement.lang, key);
 
-function locale() {
-  const code = language.value === 'auto' ? preferred(navigator.languages) : language.value;
+function locale(preference) {
+  const code = preference === 'auto' ? preferred(navigator.languages) : preference;
 
   document.documentElement.lang = code;
   $('[data-code]').textContent = code.split('-')[0].toUpperCase();
@@ -76,20 +138,25 @@ function locale() {
     ttl.add(new Option(label, String(seconds)));
   }
   ttl.value = selected;
+
+  return code;
 }
 
-language.onchange = () => {
-  save('language', language.value);
-  locale();
-};
+const updateLanguage = setupPicker($('[data-language]'), 'language', locale);
 
-window.addEventListener('languagechange', locale);
-
-locale();
+window.addEventListener('languagechange', updateLanguage);
 
 const form = $('[data-form]');
 
 const link = $('[data-link]');
+
+const copyButton = $('[data-copy]');
+
+const output = $('[data-secret]');
+
+const toast = $('[data-toast]');
+
+let toastTimer;
 
 const action = $('[data-action]');
 
@@ -117,6 +184,9 @@ function screen(title, intro = '', button = '') {
   result.hidden = title === 'compose';
   form.hidden = !result.hidden;
   link.hidden = title !== 'ready';
+  output.hidden = title !== 'message';
+  $('[data-field]').hidden = link.hidden && output.hidden;
+  label(copyButton.querySelector('[data-t]'), link.hidden ? 'copy' : 'copyLink');
   inform('');
   $('main').hidden = false;
 }
@@ -124,8 +194,13 @@ function screen(title, intro = '', button = '') {
 async function copy(value) {
   try {
     await navigator.clipboard.writeText(value);
-    inform('copied');
+    inform('');
+    clearTimeout(toastTimer);
+    label(toast, 'copied');
+    toastTimer = setTimeout(() => label(toast, ''), 3000);
   } catch {
+    clearTimeout(toastTimer);
+    label(toast, '');
     inform('manual');
   }
 }
@@ -156,9 +231,9 @@ form.onsubmit = async event => {
 
     text.value = '';
     link.value = location.origin + '/#' + secret;
-    screen('ready', 'share', 'copyLink');
-    action.onclick = () => copy(link.value);
-    action.focus();
+    screen('ready', 'share');
+    copyButton.onclick = () => copy(link.value);
+    copyButton.focus();
   } catch {
     inform('error');
   } finally {
@@ -168,56 +243,14 @@ form.onsubmit = async event => {
   }
 };
 
-const output = $('[data-secret]');
-
-const extend = $('[data-extend]');
-
 function reveal(value) {
-  screen('message', 'timer', 'copy');
+  screen('message');
   output.textContent = value;
-  output.hidden = false;
-  extend.hidden = false;
-  let deadline = Date.now() + 60000;
-
-  function hide() {
-    clearInterval(interval);
+  copyButton.onclick = () => copy(output.textContent);
+  window.addEventListener('pagehide', () => {
     output.textContent = '';
-    output.hidden = true;
-    extend.hidden = true;
-    action.onclick = null;
-    extend.onclick = null;
-    document.removeEventListener('visibilitychange', tick);
-    window.removeEventListener('pagehide', hide);
-    screen('hidden');
-  }
-  function tick() {
-    const left = Math.ceil((deadline - Date.now()) / 1000);
-
-    if (left <= 0) {
-      return hide();
-    }
-    $('[data-intro]').textContent = t('timer') + ' ' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');
-  }
-  const interval = setInterval(tick, 250);
-
-  extend.onclick = () => {
-    tick();
-
-    if (!output.hidden) {
-      deadline += 60000;
-    }
-    tick();
-  };
-  action.onclick = () => {
-    tick();
-
-    if (!output.hidden) {
-      void copy(output.textContent);
-    }
-  };
-  window.addEventListener('pagehide', hide);
-  document.addEventListener('visibilitychange', tick);
-  tick();
+    copyButton.onclick = null;
+  }, { once: true });
   output.focus();
 }
 
