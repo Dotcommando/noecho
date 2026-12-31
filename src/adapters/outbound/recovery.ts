@@ -34,6 +34,7 @@ export function connect(file: string, replica: string, mode: 'init' | 'run' | 'r
   try {
     db.prepare('ATTACH DATABASE ? AS archive').run(replica);
     db.exec('PRAGMA archive.journal_mode=DELETE; PRAGMA archive.synchronous=FULL');
+    db.exec('PRAGMA main.max_page_count=131072; PRAGMA archive.max_page_count=65536');
     atomic(db, () => {
       if (mode === 'init') {
         db.exec(`

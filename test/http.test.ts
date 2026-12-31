@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import test from 'node:test';
 
-import { route } from '../src/adapters/inbound/http.ts';
+import { site } from '../src/adapters/inbound/site.ts';
 import { clock, digest, open } from '../src/adapters/outbound/sqlite.ts';
 import { storage } from '../src/adapters/outbound/storage.ts';
 import { messages } from '../src/app/use-cases/messages.ts';
@@ -11,7 +11,7 @@ import { messages } from '../src/app/use-cases/messages.ts';
 test('HTTP preview, malformed data and parallel consume', async t => {
   const db = open(':memory:', true);
   const api = messages(storage(db), clock, digest);
-  const server = createServer((req, res) => void route(api, req, res));
+  const server = createServer(site(api, '.'));
 
   server.listen(0, '127.0.0.1');
   t.after(() => {
@@ -30,6 +30,11 @@ test('HTTP preview, malformed data and parallel consume', async t => {
   const post = (path: string, data: unknown = { id }): Promise<Response> => fetch(base + path, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
   });
+  const denied = await fetch(base + '../data/main.sqlite');
+
+  assert.equal(denied.status, 404);
+  assert.match(denied.headers.get('content-security-policy') ?? '', /default-src 'none'/);
+  assert.equal((await fetch(base + 'length', { headers: { Origin: 'https://example.org' } })).status, 403);
   const take = 'messages/consume';
 
   assert.equal((await post('messages', {})).status, 400);
