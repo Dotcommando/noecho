@@ -1,3 +1,7 @@
+import { create, request } from './client.js';
+import { decrypt, derive } from './crypto.js';
+import { codes, names, preferred, translate } from './i18n.js';
+
 const $ = selector => document.querySelector(selector);
 
 const read = name => document.cookie.split('; ').find(item => item.startsWith(name + '='))?.split('=')[1];
@@ -33,8 +37,6 @@ $('.dismiss').onclick = () => {
   save('cookie_notice', '1');
   $('.notice').hidden = true;
 };
-
-import { codes, names, preferred, translate } from './i18n.js';
 
 const language = $('[data-language]');
 
@@ -84,8 +86,6 @@ language.onchange = () => {
 window.addEventListener('languagechange', locale);
 
 locale();
-
-import { create } from './client.js';
 
 const form = $('[data-form]');
 
@@ -168,4 +168,122 @@ form.onsubmit = async event => {
   }
 };
 
-screen('compose', 'description');
+const output = $('[data-secret]');
+
+const extend = $('[data-extend]');
+
+function reveal(value) {
+  screen('message', 'timer', 'copy');
+  output.textContent = value;
+  output.hidden = false;
+  extend.hidden = false;
+  let deadline = Date.now() + 60000;
+
+  function hide() {
+    clearInterval(interval);
+    output.textContent = '';
+    output.hidden = true;
+    extend.hidden = true;
+    action.onclick = null;
+    extend.onclick = null;
+    document.removeEventListener('visibilitychange', tick);
+    window.removeEventListener('pagehide', hide);
+    screen('hidden');
+  }
+  function tick() {
+    const left = Math.ceil((deadline - Date.now()) / 1000);
+
+    if (left <= 0) {
+      return hide();
+    }
+    $('[data-intro]').textContent = t('timer') + ' ' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');
+  }
+  const interval = setInterval(tick, 250);
+
+  extend.onclick = () => {
+    tick();
+
+    if (!output.hidden) {
+      deadline += 60000;
+    }
+    tick();
+  };
+  action.onclick = () => {
+    tick();
+
+    if (!output.hidden) {
+      void copy(output.textContent);
+    }
+  };
+  window.addEventListener('pagehide', hide);
+  document.addEventListener('visibilitychange', tick);
+  tick();
+  output.focus();
+}
+
+function terminal(status) {
+  if (status === 'expired') {
+    return screen('expired', 'unread');
+  }
+  if (status === 'consumed' || status === 'not_found') {
+    return screen(status);
+  }
+  screen('error');
+}
+
+async function receive(fragment) {
+  history.replaceState(null, '', '/');
+
+  if (!/^[a-zA-Z0-9+-]{24,}$/.test(fragment)) {
+    return screen('not_found');
+  }
+  screen('loading');
+
+  try {
+    const { id, key } = await derive(fragment);
+    const { status } = await request('status', { id });
+
+    if (status !== 'available') {
+      return terminal(status);
+    }
+    screen('available', 'warning', 'reveal');
+    action.onclick = async() => {
+      action.disabled = true;
+      action.onclick = null;
+      inform('loading');
+      let envelope;
+
+      try {
+        envelope = await request('messages/consume', { id });
+      } catch {
+        return screen('error');
+      }
+
+      if (envelope.status !== 'delivered') {
+        return terminal(envelope.status);
+      }
+
+      try {
+        reveal(await decrypt(envelope, key));
+      } catch {
+        screen('damaged');
+      }
+    };
+  } catch {
+    screen('error');
+  }
+}
+
+if (location.hash) {
+  void receive(location.hash.slice(1));
+} else {
+  screen('compose', 'description');
+}
+
+window.addEventListener('hashchange', () => location.reload());
+
+window.addEventListener('pageshow', event => {
+  if (event.persisted) {
+    location.reload();
+  }
+});
