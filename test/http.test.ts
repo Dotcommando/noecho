@@ -49,3 +49,33 @@ test('HTTP preview, malformed data and parallel consume', async t => {
   assert.equal(results.filter(x => x.includes('delivered')).length, 1);
   assert.equal(results.filter(x => x.includes('consumed')).length, 4);
 });
+
+test('reject oversized requests and throttle API bursts', async t => {
+  const db = open(':memory:', true);
+  const server = createServer(site(messages(storage(db), clock, digest), '.'));
+
+  server.listen(0, '127.0.0.1');
+  t.after(() => {
+    server.close();
+    db.close();
+  });
+  await once(server, 'listening');
+  const addr = server.address();
+
+  if (!addr || typeof addr === 'string') {
+    throw Error();
+  }
+
+  const base = 'http://127.0.0.1:' + addr.port + '/api/';
+  const result = await fetch(base + 'messages', { method: 'POST', body: 'x'.repeat(266241) });
+
+  assert.equal(result.status, 413);
+
+  for (let i = 1;i < 120;i++) {
+    const response = await fetch(base + 'length');
+
+    assert.equal(response.status, 200);
+    await response.text();
+  }
+  assert.equal((await fetch(base + 'length')).status, 429);
+});

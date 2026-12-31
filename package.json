@@ -24,8 +24,12 @@
     "eslint": "9.39.5",
     "eslint-plugin-simple-import-sort": "12.1.1",
     "globals": "16.5.0",
-    "html-minifier-terser": "8.0.0",
     "javascript-obfuscator": "5.12.4",
     "playwright": "1.66.1"
+  },
+  "overrides": {
+    "javascript-obfuscator": {
+      "minimatch": "11.0.31"
+    }
   }
 }

@@ -1,7 +1,6 @@
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 import { build, transform } from 'esbuild';
-import { minify } from 'html-minifier-terser';
 import obfuscator from 'javascript-obfuscator';
 
 mkdirSync('dist', { recursive: true });
@@ -29,7 +28,8 @@ const code = obfuscator.obfuscate(source.outputFiles[0].text, {
 
 const css = await transform(readFileSync('web/style.css', 'utf8'), { loader: 'css', minify: true, target: 'es2022' });
 
-const html = await minify(readFileSync('web/index.html', 'utf8'), { collapseWhitespace: true, removeComments: true });
+// The fixed shell has no preformatted text between tags. Never transform user data.
+const html = readFileSync('web/index.html', 'utf8').trim().replace(/>\s+</g, '><');
 
 writeFileSync('dist/index.html', html);
 

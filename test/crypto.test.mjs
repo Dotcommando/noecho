@@ -3,7 +3,7 @@ import { createCipheriv } from 'node:crypto';
 import test from 'node:test';
 
 import { decrypt, derive, encrypt } from '../web/crypto.js';
-import { id, key, secret } from './protocol.test.ts';
+import { id, key, secret } from './vector.ts';
 
 test('Web Crypto v1, literal fragments, UTF-8 and authentication', async() => {
   const material = await derive(secret);
