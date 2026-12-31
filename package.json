@@ -9,20 +9,21 @@
     "typecheck": "tsc",
     "lint": "eslint . --max-warnings 0",
     "test": "node --test test/*.test.ts",
-    "check": "npm run typecheck && npm run lint && npm test"
+    "check": "npm run typecheck && npm run lint && npm test",
+    "start": "node src/infra/main.ts"
   },
   "devDependencies": {
     "@eslint/js": "9.39.5",
     "@stylistic/eslint-plugin": "5.10.0",
+    "@types/node": "26.6.12",
     "@typescript-eslint/eslint-plugin": "8.73.0",
     "@typescript-eslint/parser": "8.73.0",
+    "esbuild": "0.28.2",
     "eslint": "9.39.5",
     "eslint-plugin-simple-import-sort": "12.1.1",
     "globals": "16.5.0",
-    "@types/node": "26.6.12",
-    "playwright": "1.66.1",
-    "esbuild": "0.28.2",
+    "html-minifier-terser": "8.0.0",
     "javascript-obfuscator": "5.12.4",
-    "html-minifier-terser": "8.0.0"
+    "playwright": "1.66.1"
   }
 }
