@@ -84,3 +84,88 @@ language.onchange = () => {
 window.addEventListener('languagechange', locale);
 
 locale();
+
+import { create } from './client.js';
+
+const form = $('[data-form]');
+
+const link = $('[data-link]');
+
+const action = $('[data-action]');
+
+const result = $('[data-result]');
+
+const submit = $('[data-submit]');
+
+const feedback = $('[data-feedback]');
+
+function label(node, key) {
+  node.dataset.t = key;
+  node.textContent = t(key);
+  node.hidden = !key;
+}
+
+function inform(key) {
+  label(feedback, key);
+}
+
+function screen(title, intro = '', button = '') {
+  label($('[data-title]'), title);
+  label($('[data-intro]'), intro);
+  label(action, button);
+  action.disabled = false;
+  result.hidden = title === 'compose';
+  form.hidden = !result.hidden;
+  link.hidden = title !== 'ready';
+  inform('');
+  $('main').hidden = false;
+}
+
+async function copy(value) {
+  try {
+    await navigator.clipboard.writeText(value);
+    inform('copied');
+  } catch {
+    inform('manual');
+  }
+}
+
+function measure() {
+  const size = new TextEncoder().encode(text.value).length;
+
+  $('[data-size]').textContent = Math.ceil(size / 1024 * 100) / 100 + ' / 128 KiB';
+  submit.disabled = size > 131072;
+  inform(submit.disabled ? 'large' : '');
+}
+
+text.oninput = measure;
+
+form.onsubmit = async event => {
+  event.preventDefault();
+
+  if (text.readOnly || submit.disabled || !text.value) {
+    return;
+  }
+  text.readOnly = true;
+  submit.disabled = true;
+  ttl.disabled = true;
+  inform('loading');
+
+  try {
+    const secret = await create(text.value, Number(ttl.value));
+
+    text.value = '';
+    link.value = location.origin + '/#' + secret;
+    screen('ready', 'share', 'copyLink');
+    action.onclick = () => copy(link.value);
+    action.focus();
+  } catch {
+    inform('error');
+  } finally {
+    text.readOnly = false;
+    ttl.disabled = false;
+    submit.disabled = false;
+  }
+};
+
+screen('compose', 'description');
